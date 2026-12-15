@@ -235,20 +235,27 @@ ${icon}
 }
 
 async function loadCalendar() {
-  const tok = process.env.GITHUB_TOKEN;
-  if (tok) {
-    try {
-      const q = `query{user(login:"${LOGIN}"){contributionsCollection{contributionCalendar{weeks{contributionDays{date contributionCount}}}}}}`;
-      const r = await fetch('https://api.github.com/graphql', { method: 'POST', headers: { Authorization: `bearer ${tok}`, 'Content-Type': 'application/json' }, body: JSON.stringify({ query: q }) });
-      const j = await r.json();
-      const weeks = j.data.user.contributionsCollection.contributionCalendar.weeks;
-      const days = weeks.flatMap(w => w.contributionDays).map(d => ({ date: d.date, count: d.contributionCount }));
-      const cal = { updated: new Date().toLocaleDateString('en-GB', { timeZone: 'Europe/London' }), days };
-      fs.writeFileSync('data.json', JSON.stringify(cal));
-      return cal;
-    } catch (e) { console.error('GraphQL failed, using data.json', e.message); }
+  // Same calendar the public profile shows (includes private contributions as counts).
+  try {
+    const r = await fetch(`https://github.com/users/${LOGIN}/contributions`, { headers: { 'User-Agent': 'profile-cards' } });
+    const html = await r.text();
+    const tips = {};
+    for (const m of html.matchAll(/<tool-tip[^>]*for="([^"]+)"[^>]*>([^<]*)<\/tool-tip>/g)) tips[m[1]] = m[2];
+    const days = [];
+    for (const m of html.matchAll(/<td[^>]*data-date="(\d{4}-\d{2}-\d{2})"[^>]*id="([^"]+)"[^>]*>/g)) {
+      const t = tips[m[2]] || '';
+      const c = t.match(/^(\d[\d,]*|No) contribution/);
+      days.push({ date: m[1], count: c ? (c[1] === 'No' ? 0 : +c[1].replace(/,/g, '')) : 0 });
+    }
+    if (days.length < 300) throw new Error('calendar parse found ' + days.length + ' days');
+    days.sort((a, b) => a.date < b.date ? -1 : 1);
+    const cal = { updated: new Date().toLocaleDateString('en-GB', { timeZone: 'Europe/London' }), days };
+    fs.writeFileSync('data.json', JSON.stringify(cal));
+    return cal;
+  } catch (e) {
+    console.error('Calendar fetch failed, using data.json:', e.message);
+    return JSON.parse(fs.readFileSync('data.json', 'utf8'));
   }
-  return JSON.parse(fs.readFileSync('data.json', 'utf8'));
 }
 
 const cal = await loadCalendar();
